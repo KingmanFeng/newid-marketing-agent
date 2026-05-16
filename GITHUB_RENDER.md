@@ -1,7 +1,8 @@
 # GitHub + Render 部署步骤
 
-> 账号邮箱：`Fy472401680@gmail.com`  
-> 部署后你将获得 `https://newid-marketing-agent.onrender.com` 类似的公网地址。
+> GitHub 用户名：**KingmanFeng**  
+> 邮箱：`Fy472401680@gmail.com`  
+> 仓库地址：`https://github.com/KingmanFeng/newid-marketing-agent`
 
 ---
 
@@ -13,7 +14,7 @@
 4. **不要**勾选 “Add a README”（本地已有代码）
 5. 点击 **Create repository**
 
-记下仓库地址，例如：`https://github.com/你的用户名/newid-marketing-agent.git`
+记下仓库地址：`https://github.com/KingmanFeng/newid-marketing-agent.git`
 
 ---
 
@@ -31,7 +32,7 @@ git status   # 确认没有 .env 文件被加入
 git commit -m "feat: NEWID 智能座舱营销 Agent，支持 Render 部署"
 
 git branch -M main
-git remote add origin https://github.com/你的用户名/newid-marketing-agent.git
+git remote add origin https://github.com/KingmanFeng/newid-marketing-agent.git
 git push -u origin main
 ```
 
