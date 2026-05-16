@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>小智 · NEWID 智能座舱顾问</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #070b14;
+      --surface: rgba(255,255,255,0.06);
+      --border: rgba(255,255,255,0.1);
+      --text: #e8edf5;
+      --muted: #8b95a8;
+      --accent: #10b981;
+      --accent2: #06b6d4;
+      --user: linear-gradient(135deg, #7c3aed, #db2777);
+      --bot: rgba(255,255,255,0.08);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Noto Sans SC', 'PingFang SC', sans-serif;
+      background: linear-gradient(145deg, #070b14 0%, #0f1a2e 45%, #0a1628 100%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .app { display: flex; flex-direction: column; height: 100vh; max-width: 1100px; margin: 0 auto; }
+    header {
+      padding: 1rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .brand { display: flex; align-items: center; gap: 0.75rem; }
+    .logo {
+      width: 44px; height: 44px; border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      display: grid; place-items: center; font-size: 1.4rem;
+    }
+    .brand h1 { font-size: 1.1rem; font-weight: 700; }
+    .brand p { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+    .tabs { display: flex; gap: 0.5rem; }
+    .tab {
+      padding: 0.45rem 0.9rem; border-radius: 999px; border: 1px solid var(--border);
+      background: transparent; color: var(--muted); cursor: pointer; font-size: 0.85rem;
+      transition: all 0.2s;
+    }
+    .tab.active, .tab:hover { color: #fff; border-color: var(--accent); background: rgba(16,185,129,0.15); }
+    .tab .badge {
+      display: inline-block; min-width: 1.1rem; padding: 0 0.35rem; margin-left: 0.25rem;
+      border-radius: 999px; background: #ef4444; color: #fff; font-size: 0.7rem; line-height: 1.2rem;
+    }
+    main { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+    .panel { display: none; flex: 1; overflow: hidden; flex-direction: column; }
+    .panel.active { display: flex; }
+
+    /* Profile bar */
+    .profile-bar {
+      padding: 0.75rem 1.25rem;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; gap: 1rem; align-items: center;
+    }
+    .profile-group { display: flex; align-items: center; gap: 0.5rem; }
+    .profile-group label { font-size: 0.8rem; color: var(--muted); }
+    .chip {
+      padding: 0.35rem 0.75rem; border-radius: 999px; border: 1px solid var(--border);
+      background: transparent; color: var(--muted); cursor: pointer; font-size: 0.8rem;
+    }
+    .chip.selected { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; border-color: transparent; }
+    .hint { font-size: 0.78rem; color: var(--accent); flex: 1; min-width: 200px; }
+    .model-select {
+      padding: 0.4rem 0.65rem; border-radius: 10px; border: 1px solid var(--border);
+      background: rgba(0,0,0,0.25); color: var(--text); font-size: 0.8rem;
+      max-width: 220px; cursor: pointer;
+    }
+    .model-select:focus { outline: none; border-color: var(--accent2); }
+    .tts-toggle-label {
+      display: flex; align-items: center; gap: 0.35rem; font-size: 0.8rem;
+      color: var(--muted); cursor: pointer; user-select: none;
+    }
+    .tts-toggle-label input { accent-color: var(--accent); }
+    .msg-actions { display: flex; gap: 0.5rem; margin-top: 0.35rem; }
+    .speak-btn {
+      padding: 0.2rem 0.55rem; border-radius: 8px; border: 1px solid var(--border);
+      background: rgba(6, 182, 212, 0.15); color: var(--accent2); font-size: 0.72rem;
+      cursor: pointer; transition: all 0.2s;
+    }
+    .speak-btn:hover { background: rgba(6, 182, 212, 0.3); color: #fff; }
+    .speak-btn.speaking { border-color: var(--accent); color: var(--accent); animation: pulse 1s infinite; }
+    @keyframes pulse { 50% { opacity: 0.6; } }
+
+    /* Chat */
+    .messages { flex: 1; overflow-y: auto; padding: 1.25rem; display: flex; flex-direction: column; gap: 1rem; }
+    .msg { display: flex; gap: 0.65rem; max-width: 88%; animation: fadeIn 0.3s ease; }
+    .msg.user { align-self: flex-end; flex-direction: row-reverse; }
+    .avatar {
+      width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
+      display: grid; place-items: center; font-size: 1rem;
+    }
+    .msg.bot .avatar { background: linear-gradient(135deg, var(--accent), var(--accent2)); }
+    .msg.user .avatar { background: var(--user); }
+    .bubble {
+      padding: 0.75rem 1rem; border-radius: 16px; line-height: 1.6; font-size: 0.92rem;
+      white-space: pre-wrap;
+    }
+    .msg.bot .bubble { background: var(--bot); border: 1px solid var(--border); border-top-left-radius: 4px; }
+    .msg.bot.streaming .bubble::after {
+      content: '▋'; margin-left: 2px; color: var(--accent2);
+      animation: blink 0.9s step-end infinite;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+    .msg.user .bubble { background: var(--user); border-top-right-radius: 4px; }
+    .time { font-size: 0.7rem; color: var(--muted); margin-top: 0.25rem; }
+
+    .welcome { text-align: center; padding: 2rem 1rem; color: var(--muted); }
+    .welcome h2 { color: var(--text); font-size: 1.35rem; margin-bottom: 0.5rem; }
+    .quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.5rem; margin-top: 1.25rem; max-width: 560px; margin-inline: auto; }
+    .quick button {
+      padding: 0.65rem; border-radius: 12px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); cursor: pointer; font-size: 0.82rem;
+      text-align: left;
+    }
+    .quick button:hover { border-color: var(--accent); }
+
+    .input-area {
+      padding: 0.85rem 1.25rem 1rem;
+      border-top: 1px solid var(--border);
+      background: rgba(0,0,0,0.25);
+    }
+    .input-row { display: flex; gap: 0.5rem; }
+    textarea {
+      flex: 1; resize: none; min-height: 48px; max-height: 120px;
+      padding: 0.75rem 1rem; border-radius: 14px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); font-family: inherit; font-size: 0.92rem;
+    }
+    textarea:focus { outline: none; border-color: var(--accent2); }
+    .send-btn {
+      width: 48px; height: 48px; border: none; border-radius: 12px; cursor: pointer;
+      background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; font-size: 1.1rem;
+    }
+    .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* Lead form */
+    .lead-form {
+      margin: 0 1.25rem 0.75rem; padding: 1rem; border-radius: 14px;
+      background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.25);
+      display: none;
+    }
+    .lead-form.show { display: block; }
+    .lead-form h3 { font-size: 0.9rem; margin-bottom: 0.75rem; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+    .form-grid input {
+      padding: 0.55rem 0.75rem; border-radius: 10px; border: 1px solid var(--border);
+      background: rgba(0,0,0,0.2); color: var(--text); font-size: 0.88rem;
+    }
+    .form-grid button {
+      grid-column: span 2; padding: 0.6rem; border: none; border-radius: 10px;
+      background: var(--accent); color: #fff; cursor: pointer; font-weight: 600;
+    }
+
+    /* Admin */
+    .admin-toolbar {
+      padding: 0.75rem 1.25rem; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+      border-bottom: 1px solid var(--border);
+    }
+    .view-btn {
+      padding: 0.4rem 0.8rem; border-radius: 8px; border: 1px solid var(--border);
+      background: transparent; color: var(--muted); cursor: pointer; font-size: 0.82rem;
+    }
+    .view-btn.active { background: rgba(6,182,212,0.2); color: #fff; border-color: var(--accent2); }
+    .export-btn {
+      margin-left: auto; padding: 0.45rem 1rem; border-radius: 8px; border: none;
+      background: linear-gradient(135deg, #f59e0b, #ef4444); color: #fff; cursor: pointer; font-size: 0.82rem;
+    }
+    .table-wrap { flex: 1; overflow: auto; padding: 0 1.25rem 1rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { padding: 0.6rem 0.75rem; text-align: left; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 500; position: sticky; top: 0; background: #0c1220; }
+    tr.lead-row-new { animation: leadFlash 1.8s ease; }
+    tr.lead-row-new td { background: rgba(16, 185, 129, 0.12); }
+    @keyframes leadFlash {
+      0% { background: rgba(6, 182, 212, 0.35); }
+      100% { background: transparent; }
+    }
+  .empty { text-align: center; color: var(--muted); padding: 3rem; }
+    .status { font-size: 0.75rem; color: var(--muted); padding: 0 1.25rem 0.5rem; }
+    .status.error { color: #f87171; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    @media (max-width: 600px) {
+      .form-grid { grid-template-columns: 1fr; }
+      .form-grid button { grid-column: span 1; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">
+        <div class="logo">🚗</div>
+        <div>
+          <h1>小智 · NEWID 智能座舱顾问</h1>
+          <p>一汽-大众 · 个性化座舱亮点介绍</p>
+        </div>
+      </div>
+      <div class="tabs">
+        <button class="tab active" data-tab="chat">对话</button>
+        <button class="tab" data-tab="admin">留资管理<span id="leads-badge" class="badge" style="display:none">0</span></button>
+      </div>
+    </header>
+
+    <main>
+      <!-- Chat Panel -->
+      <section id="panel-chat" class="panel active">
+        <div class="profile-bar">
+          <div class="profile-group">
+            <label>性别</label>
+            <button class="chip" data-gender="male">男士</button>
+            <button class="chip" data-gender="female">女士</button>
+            <button class="chip selected" data-gender="unknown">不限</button>
+          </div>
+          <div class="profile-group">
+            <label>座位</label>
+            <button class="chip selected" data-seat="driver">主驾</button>
+            <button class="chip" data-seat="passenger">副驾</button>
+            <button class="chip" data-seat="rear">后排</button>
+          </div>
+          <div class="profile-group">
+            <label>模型</label>
+            <select id="model-select" class="model-select" title="切换硅基流动模型"></select>
+          </div>
+          <div class="profile-group">
+            <label class="tts-toggle-label" title="回复完成后自动朗读">
+              <input type="checkbox" id="tts-enabled" checked /> 语音播报
+            </label>
+            <select id="voice-select" class="model-select" title="播报音色"></select>
+          </div>
+          <p class="hint" id="focus-hint">主驾模式：将侧重人机共驾、一镜到底、端侧大模型等驾驶体验</p>
+        </div>
+
+        <div class="messages" id="messages">
+          <div class="welcome" id="welcome">
+            <h2>您好，我是小智 👋</h2>
+            <p>根据您的座位与偏好，为您介绍 NEWID 智能座舱亮点</p>
+            <div class="quick" id="quick-btns"></div>
+          </div>
+        </div>
+
+        <div class="lead-form" id="lead-form">
+          <h3>📋 预约咨询 · 专属顾问联系您</h3>
+          <div class="form-grid">
+            <input type="text" id="lead-name" placeholder="您的姓名" maxlength="20" />
+            <input type="tel" id="lead-phone" placeholder="11位手机号" maxlength="11" />
+            <button type="button" id="lead-submit">提交留资</button>
+          </div>
+        </div>
+
+        <p class="status" id="status"></p>
+        <div class="input-area">
+          <div class="input-row">
+            <textarea id="input" rows="1" placeholder="问问座舱亮点、智驾、娱乐…"></textarea>
+            <button class="send-btn" id="send" title="发送">➤</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Admin Panel -->
+      <section id="panel-admin" class="panel">
+        <div class="admin-toolbar">
+          <button class="view-btn active" data-view="all">全部记录</button>
+          <button class="view-btn" data-view="name">姓名列表</button>
+          <button class="view-btn" data-view="phone">手机号列表</button>
+          <button class="view-btn" data-view="gender">性别列表</button>
+          <button class="export-btn" id="export-btn">⬇ 一键导出 CSV</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead id="table-head"></thead>
+            <tbody id="table-body"></tbody>
+          </table>
+          <p class="empty" id="table-empty" style="display:none">暂无留资数据</p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <audio id="tts-audio" preload="none" style="display:none"></audio>
+
+  <script>
+    const API = '';
+    const sessionId = 's_' + Math.random().toString(36).slice(2, 12);
+    let gender = 'unknown';
+    let seat = 'driver';
+    let history = [];
+    let adminView = 'all';
+    let loading = false;
+    let selectedModel = localStorage.getItem('newid_model') || '';
+    const MODEL_STORAGE_KEY = 'newid_model';
+    let lastSyncedLeadKey = null;
+    let adminPollTimer = null;
+    let ttsAudioUrl = null;
+    let currentSpeakBtn = null;
+    const TTS_ENABLED_KEY = 'newid_tts_enabled';
+    const TTS_VOICE_KEY = 'newid_tts_voice';
+
+    const FOCUS_HINTS = {
+      driver: '主驾模式：人机共驾、驻行泊一镜到底、端侧大模型、AI用车助手',
+      passenger: '副驾模式：杜比听唱、娱乐生态、AI旅途伙伴、手车互联',
+      rear: '后排模式：舒适空间、儿童内容、互动观影、情景小憩模式',
+    };
+
+    const QUICK = {
+      driver: ['人机共驾界面有什么亮点？', '驻行泊一镜到底是什么？', '端侧大模型有什么好处？', 'AI用车助手能做什么？'],
+      passenger: ['副驾娱乐体验怎么样？', '支持杜比全景声吗？', '能看B站、爱奇艺吗？', 'AI旅途伙伴有哪些功能？'],
+      rear: ['后排空间舒适吗？', '有儿童内容吗？', '路上能看电影吗？', '小憩模式怎么用？'],
+    };
+
+    const GENDER_QUICK = {
+      male: ['智能驾驶有哪些功能？', '芯片算力怎么样？'],
+      female: ['安全配置怎么样？', '座舱用起来方便吗？'],
+    };
+
+    function $(id) { return document.getElementById(id); }
+    function now() { return new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }); }
+
+    function updateQuick() {
+      const list = [...(QUICK[seat] || []), ...(GENDER_QUICK[gender] || [])].slice(0, 4);
+      $('quick-btns').innerHTML = list.map(q =>
+        `<button type="button" onclick="sendQuick('${q.replace(/'/g, "\\'")}')">${q}</button>`
+      ).join('');
+    }
+
+    function updateHint() {
+      $('focus-hint').textContent = FOCUS_HINTS[seat] || '';
+      updateQuick();
+    }
+
+    async function loadModels() {
+      try {
+        const res = await fetch(API + '/api/v1/models');
+        const models = await res.json();
+        const sel = $('model-select');
+        sel.innerHTML = models.map(m => {
+          const tag = m.tag ? ` [${m.tag}]` : '';
+          return `<option value="${m.id}" title="${escapeHtml(m.description)}">${m.name}${tag}</option>`;
+        }).join('');
+        if (selectedModel && models.some(m => m.id === selectedModel)) {
+          sel.value = selectedModel;
+        } else if (models.length) {
+          selectedModel = models.find(m => m.tag && m.tag.includes('默认'))?.id || models[0].id;
+          sel.value = selectedModel;
+        }
+        sel.addEventListener('change', () => {
+          selectedModel = sel.value;
+          localStorage.setItem(MODEL_STORAGE_KEY, selectedModel);
+          $('status').textContent = `已切换模型：${sel.options[sel.selectedIndex].text}`;
+          $('status').className = 'status';
+        });
+      } catch (e) {
+        console.warn('加载模型列表失败', e);
+      }
+    }
+
+    document.querySelectorAll('[data-gender]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-gender]').forEach(b => b.classList.remove('selected'));
+        btn.classList.add('selected');
+        gender = btn.dataset.gender;
+        updateHint();
+      });
+    });
+
+    document.querySelectorAll('[data-seat]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-seat]').forEach(b => b.classList.remove('selected'));
+        btn.classList.add('selected');
+        seat = btn.dataset.seat;
+        updateHint();
+      });
+    });
+
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+        tab.classList.add('active');
+        $('panel-' + tab.dataset.tab).classList.add('active');
+        if (tab.dataset.tab === 'admin') {
+          adminView = 'all';
+          document.querySelectorAll('.view-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.view === 'all');
+          });
+          loadLeads();
+          startAdminPoll();
+        } else {
+          stopAdminPoll();
+        }
+      });
+    });
+
+    document.querySelectorAll('.view-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.view-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        adminView = btn.dataset.view;
+        loadLeads();
+      });
+    });
+
+    $('export-btn').addEventListener('click', () => {
+      window.location.href = `${API}/api/v1/leads/export?view=${adminView}&download=true`;
+    });
+
+    function isTtsEnabled() {
+      const el = $('tts-enabled');
+      return el ? el.checked : false;
+    }
+
+    function getSelectedVoice() {
+      return $('voice-select')?.value || 'zh-CN-XiaoxiaoNeural';
+    }
+
+    function stopTts() {
+      const audio = $('tts-audio');
+      if (audio) {
+        audio.pause();
+        audio.removeAttribute('src');
+      }
+      if (ttsAudioUrl) {
+        URL.revokeObjectURL(ttsAudioUrl);
+        ttsAudioUrl = null;
+      }
+      if (window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+      if (currentSpeakBtn) {
+        currentSpeakBtn.classList.remove('speaking');
+        currentSpeakBtn.textContent = '🔊 朗读';
+        currentSpeakBtn = null;
+      }
+    }
+
+    function attachSpeakButton(msgRoot, text) {
+      if (!text || !msgRoot || msgRoot.classList.contains('user')) return;
+      const body = msgRoot.children[1];
+      if (!body || body.querySelector('.speak-btn')) return;
+      const actions = document.createElement('div');
+      actions.className = 'msg-actions';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'speak-btn';
+      btn.textContent = '🔊 朗读';
+      btn.addEventListener('click', () => {
+        if (btn.classList.contains('speaking')) stopTts();
+        else speakText(text, btn);
+      });
+      actions.appendChild(btn);
+      body.appendChild(actions);
+    }
+
+    async function speakText(text, btn) {
+      if (!text?.trim()) return;
+      stopTts();
+      if (btn) {
+        currentSpeakBtn = btn;
+        btn.classList.add('speaking');
+        btn.textContent = '⏹ 停止';
+      }
+
+      try {
+        const res = await fetch(API + '/api/v1/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, voice: getSelectedVoice() }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || '语音合成失败');
+        }
+        const blob = await res.blob();
+        ttsAudioUrl = URL.createObjectURL(blob);
+        const audio = $('tts-audio');
+        audio.src = ttsAudioUrl;
+        audio.onended = () => stopTts();
+        audio.onerror = () => speakWithBrowser(text, btn);
+        await audio.play();
+      } catch (e) {
+        console.warn('Edge-TTS 不可用，使用浏览器语音:', e.message);
+        speakWithBrowser(text, btn);
+      }
+    }
+
+    function speakWithBrowser(text, btn) {
+      if (!window.speechSynthesis) {
+        stopTts();
+        return;
+      }
+      const u = new SpeechSynthesisUtterance(text.slice(0, 500));
+      u.lang = 'zh-CN';
+      u.rate = 1;
+      u.onend = () => stopTts();
+      u.onerror = () => stopTts();
+      const voices = window.speechSynthesis.getVoices();
+      const zh = voices.find(v => v.lang && v.lang.startsWith('zh'));
+      if (zh) u.voice = zh;
+      window.speechSynthesis.speak(u);
+    }
+
+    async function loadTtsVoices() {
+      try {
+        const res = await fetch(API + '/api/v1/tts/voices');
+        const voices = await res.json();
+        const sel = $('voice-select');
+        if (!sel || !voices.length) return;
+        sel.innerHTML = voices.map(v =>
+          `<option value="${v.id}">${v.name}（${v.gender}）${v.tag ? ' · ' + v.tag : ''}</option>`
+        ).join('');
+        const saved = localStorage.getItem(TTS_VOICE_KEY);
+        if (saved && voices.some(v => v.id === saved)) sel.value = saved;
+        sel.addEventListener('change', () => localStorage.setItem(TTS_VOICE_KEY, sel.value));
+      } catch (e) {
+        console.warn('加载音色失败', e);
+      }
+    }
+
+    function initTtsSettings() {
+      const enabled = $('tts-enabled');
+      if (!enabled) return;
+      const saved = localStorage.getItem(TTS_ENABLED_KEY);
+      if (saved !== null) enabled.checked = saved === '1';
+      enabled.addEventListener('change', () => {
+        localStorage.setItem(TTS_ENABLED_KEY, enabled.checked ? '1' : '0');
+        if (!enabled.checked) stopTts();
+      });
+    }
+
+    function appendMessage(role, content) {
+      $('welcome')?.remove();
+      const div = document.createElement('div');
+      div.className = 'msg ' + (role === 'user' ? 'user' : 'bot');
+      div.innerHTML = `
+        <div class="avatar">${role === 'user' ? '👤' : '🤖'}</div>
+        <div>
+          <div class="bubble">${escapeHtml(content)}</div>
+          <div class="time">${now()}</div>
+        </div>`;
+      $('messages').appendChild(div);
+      if (role === 'bot') attachSpeakButton(div, content);
+      scrollToBottom();
+      return div;
+    }
+
+    function createStreamingBotMessage() {
+      $('welcome')?.remove();
+      const div = document.createElement('div');
+      div.className = 'msg bot streaming';
+      div.innerHTML = `
+        <div class="avatar">🤖</div>
+        <div>
+          <div class="bubble"></div>
+          <div class="time">${now()}</div>
+        </div>`;
+      $('messages').appendChild(div);
+      scrollToBottom();
+      return { root: div, bubble: div.querySelector('.bubble') };
+    }
+
+    function scrollToBottom() {
+      $('messages').scrollTop = $('messages').scrollHeight;
+    }
+
+    function setBubbleText(bubble, text) {
+      bubble.textContent = text;
+      scrollToBottom();
+    }
+
+    async function consumeChatStream(response, bubble, root) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let full = '';
+      let donePayload = null;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+
+        for (const part of parts) {
+          if (!part.trim()) continue;
+          let event = 'message';
+          let dataLine = '';
+          for (const line of part.split('\n')) {
+            if (line.startsWith('event: ')) event = line.slice(7).trim();
+            if (line.startsWith('data: ')) dataLine = line.slice(6);
+          }
+          if (!dataLine) continue;
+          const data = JSON.parse(dataLine);
+
+          if (event === 'token' && data.content) {
+            full += data.content;
+            setBubbleText(bubble, full);
+          } else if (event === 'meta' && data.extracted_lead) {
+            await onChatLeadDetected(data.extracted_lead);
+          } else if (event === 'done') {
+            donePayload = data;
+            if (data.reply) {
+              full = data.reply;
+              setBubbleText(bubble, full);
+            }
+          } else if (event === 'error') {
+            throw new Error(data.detail || '流式请求失败');
+          }
+        }
+      }
+      root.classList.remove('streaming');
+      return { full, donePayload };
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
+    window.sendQuick = (text) => {
+      $('input').value = text;
+      sendMessage();
+    };
+
+    async function sendMessage() {
+      const text = $('input').value.trim();
+      if (!text || loading) return;
+      stopTts();
+      loading = true;
+      $('send').disabled = true;
+      $('status').textContent = '小智正在思考…';
+      $('status').className = 'status';
+
+      appendMessage('user', text);
+      $('input').value = '';
+      history.push({ role: 'user', content: text });
+
+      await tryCaptureLeadFromChat(text);
+
+      const { root, bubble } = createStreamingBotMessage();
+      const payload = {
+        message: text,
+        session_id: sessionId,
+        gender,
+        seat_position: seat,
+        model: selectedModel || $('model-select')?.value,
+        history: history.slice(0, -1).slice(-12),
+      };
+
+      try {
+        const res = await fetch(API + '/api/v1/chat/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || '请求失败');
+        }
+
+        const { full, donePayload } = await consumeChatStream(res, bubble, root);
+        const reply = full || donePayload?.reply || '';
+        history.push({ role: 'assistant', content: reply });
+
+        if (donePayload?.lead_prompt || donePayload?.extracted_lead) {
+          $('lead-form').classList.add('show');
+        }
+        if (donePayload?.extracted_lead) {
+          await onChatLeadDetected(donePayload.extracted_lead);
+        } else if (!lastSyncedLeadKey) {
+          $('status').textContent = '';
+        }
+
+        attachSpeakButton(root, reply);
+        if (isTtsEnabled() && reply) {
+          const speakBtn = root.querySelector('.speak-btn');
+          await speakText(reply, speakBtn);
+        }
+      } catch (e) {
+        root.remove();
+        $('status').textContent = '⚠ ' + e.message;
+        $('status').className = 'status error';
+        appendMessage('bot', '网络或服务暂时不可用，请稍后重试。您也可直接在下方填写留资表单。');
+        $('lead-form').classList.add('show');
+      }
+
+      loading = false;
+      $('send').disabled = false;
+    }
+
+    $('send').addEventListener('click', sendMessage);
+    $('input').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    });
+
+    $('lead-submit').addEventListener('click', async () => {
+      const name = $('lead-name').value.trim();
+      const phone = $('lead-phone').value.trim();
+      if (!name) { alert('请填写姓名'); return; }
+      if (!/^1[3-9]\d{9}$/.test(phone)) { alert('请填写正确的11位手机号'); return; }
+
+      const btn = $('lead-submit');
+      btn.disabled = true;
+      try {
+        const saved = await saveLeadToServer(name, phone, '网页表单提交');
+        appendMessage('bot', `感谢您，${name}！已登记您的联系方式，专属顾问将尽快与您联系。您也可在「留资管理」中查看记录。`);
+        $('lead-form').classList.remove('show');
+        $('lead-name').value = '';
+        $('lead-phone').value = '';
+        await onChatLeadDetected(saved);
+      } catch (e) {
+        alert(e.message || '提交失败，请重试');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    const TABLE_COLS = {
+      all: ['姓名', '手机号', '性别', '座位', '登记时间', '操作'],
+      name: ['姓名'],
+      phone: ['手机号'],
+      gender: ['性别'],
+    };
+
+    const genderMap = { male: '男', female: '女', unknown: '未指定' };
+    const seatMap = { driver: '主驾', passenger: '副驾', rear: '后排' };
+
+    function updateLeadsBadge(total) {
+      const badge = $('leads-badge');
+      if (!badge) return;
+      if (total > 0) {
+        badge.style.display = 'inline-block';
+        badge.textContent = total > 99 ? '99+' : String(total);
+      } else {
+        badge.style.display = 'none';
+        badge.textContent = '0';
+      }
+    }
+
+    async function fetchLeadsTotal() {
+      const res = await fetch(`${API}/api/v1/leads?view=all`);
+      if (!res.ok) return 0;
+      const data = await res.json();
+      return data.total || 0;
+    }
+
+    async function saveLeadToServer(name, phone, note) {
+      const res = await fetch(API + '/api/v1/leads', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          phone,
+          gender,
+          seat_position: seat,
+          session_id: sessionId,
+          note: note || '网页表单提交',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || '提交失败');
+      return data;
+    }
+
+    function startAdminPoll() {
+      stopAdminPoll();
+      adminPollTimer = setInterval(() => {
+        if ($('panel-admin').classList.contains('active')) {
+          loadLeads();
+        }
+      }, 4000);
+    }
+
+    function stopAdminPoll() {
+      if (adminPollTimer) {
+        clearInterval(adminPollTimer);
+        adminPollTimer = null;
+      }
+    }
+
+    function renderLeadRow(r, highlight) {
+      const cls = highlight ? 'lead-row-new' : '';
+      return `<tr class="${cls}" data-lead-id="${r.id}">
+        <td>${escapeHtml(r.name)}</td>
+        <td>${r.phone}</td>
+        <td>${genderMap[r.gender] || r.gender}</td>
+        <td>${seatMap[r.seat_position] || r.seat_position}</td>
+        <td>${r.created_at || '-'}</td>
+        <td><button onclick="deleteLead('${r.id}')" style="background:none;border:none;color:#f87171;cursor:pointer">删除</button></td>
+      </tr>`;
+    }
+
+    function upsertLeadRowInTable(lead) {
+      if (adminView !== 'all') {
+        adminView = 'all';
+        document.querySelectorAll('.view-btn').forEach(b => {
+          b.classList.toggle('active', b.dataset.view === 'all');
+        });
+      }
+      $('table-head').innerHTML = '<tr>' + TABLE_COLS.all.map(c => `<th>${c}</th>`).join('') + '</tr>';
+      $('table-empty').style.display = 'none';
+      const tbody = $('table-body');
+      const existing = tbody.querySelector(`tr[data-lead-id="${lead.id}"]`);
+      if (existing) existing.remove();
+      const also = tbody.querySelector(`tr[data-phone="${lead.phone}"]`);
+      if (also) also.remove();
+      tbody.insertAdjacentHTML('afterbegin', renderLeadRow(lead, true));
+      scrollAdminTableTop();
+    }
+
+    function scrollAdminTableTop() {
+      const wrap = document.querySelector('.table-wrap');
+      if (wrap) wrap.scrollTop = 0;
+    }
+
+    async function tryCaptureLeadFromChat(message) {
+      const formName = $('lead-name')?.value.trim() || '';
+      const formPhone = $('lead-phone')?.value.trim() || '';
+      try {
+        const res = await fetch(API + '/api/v1/leads/capture', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: message || '',
+            session_id: sessionId,
+            gender,
+            seat_position: seat,
+            name: formName || undefined,
+            phone: formPhone || undefined,
+          }),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.saved && data.record) {
+          await onChatLeadDetected(data.record);
+        }
+      } catch (e) {
+        console.warn('留资捕获失败', e);
+      }
+    }
+
+    function setupLeadFormAutoSync() {
+      let timer = null;
+      const scheduleSync = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => tryCaptureLeadFromChat(''), 500);
+      };
+      $('lead-name')?.addEventListener('input', scheduleSync);
+      $('lead-phone')?.addEventListener('input', scheduleSync);
+    }
+
+    async function onChatLeadDetected(lead) {
+      if (!lead || !lead.phone) return;
+      const syncKey = `${lead.phone}|${lead.name || ''}`;
+      if (syncKey === lastSyncedLeadKey) return;
+      lastSyncedLeadKey = syncKey;
+
+      if (lead.name && lead.name !== '待补充') {
+        $('lead-name').value = lead.name;
+      }
+      $('lead-phone').value = lead.phone;
+      $('lead-form').classList.add('show');
+
+      const total = await fetchLeadsTotal();
+      updateLeadsBadge(total);
+
+      if ($('panel-admin').classList.contains('active')) {
+        if (adminView !== 'all') {
+          adminView = 'all';
+          document.querySelectorAll('.view-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.view === 'all');
+          });
+        }
+        upsertLeadRowInTable(lead);
+      }
+
+      const mask = lead.phone.length >= 11
+        ? `${lead.phone.slice(0, 3)}****${lead.phone.slice(-4)}`
+        : lead.phone;
+      const displayName = lead.name && lead.name !== '待补充' ? lead.name : '访客';
+      $('status').textContent = `✓ 已实时同步至留资管理：${displayName} ${mask}（共 ${total} 条）`;
+      $('status').className = 'status';
+    }
+
+    async function afterLeadSaved(name) {
+      const total = await fetchLeadsTotal();
+      updateLeadsBadge(total);
+      if ($('panel-admin').classList.contains('active')) {
+        adminView = 'all';
+        document.querySelectorAll('.view-btn').forEach(b => {
+          b.classList.toggle('active', b.dataset.view === 'all');
+        });
+        await loadLeads();
+      }
+      $('status').textContent = `✓ 已保存至留资管理（共 ${total} 条）`;
+      $('status').className = 'status';
+    }
+
+    async function loadLeads() {
+      const res = await fetch(`${API}/api/v1/leads?view=${adminView}`);
+      if (!res.ok) {
+        $('table-empty').style.display = 'block';
+        $('table-empty').textContent = '加载失败，请稍后重试';
+        return;
+      }
+      const data = await res.json();
+      const items = data.items || [];
+
+      if (adminView === 'all') {
+        updateLeadsBadge(data.total ?? items.length);
+      }
+
+      $('table-head').innerHTML = '<tr>' + (TABLE_COLS[adminView] || TABLE_COLS.all)
+        .map(c => `<th>${c}</th>`).join('') + '</tr>';
+
+      if (!items.length) {
+        $('table-body').innerHTML = '';
+        $('table-empty').style.display = 'block';
+        $('table-empty').textContent = '暂无留资数据';
+        return;
+      }
+      $('table-empty').style.display = 'none';
+
+      if (adminView === 'all') {
+        $('table-body').innerHTML = items.map(r => renderLeadRow(r, false)).join('');
+      } else if (adminView === 'name') {
+        $('table-body').innerHTML = items.map(r => `<tr><td>${escapeHtml(r.name)}</td></tr>`).join('');
+      } else if (adminView === 'phone') {
+        $('table-body').innerHTML = items.map(r => `<tr><td>${r.phone}</td></tr>`).join('');
+      } else {
+        $('table-body').innerHTML = items.map(r => `<tr><td>${genderMap[r.gender] || r.gender}</td></tr>`).join('');
+      }
+    }
+
+    window.deleteLead = async (id) => {
+      if (!confirm('确定删除该记录？')) return;
+      await fetch(`${API}/api/v1/leads/${id}`, { method: 'DELETE' });
+      await loadLeads();
+      updateLeadsBadge(await fetchLeadsTotal());
+    };
+
+    updateHint();
+    loadModels();
+    loadTtsVoices();
+    initTtsSettings();
+    setupLeadFormAutoSync();
+    fetchLeadsTotal().then(updateLeadsBadge);
+    if (window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = () => {};
+    }
+  </script>
+</body>
+</html>

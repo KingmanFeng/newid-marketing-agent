@@ -1,0 +1,13 @@
+services:
+  marketing-agent:
+    build: .
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8080
+    volumes:
+      - ./data/leads.json:/app/data/leads.json
+    restart: unless-stopped

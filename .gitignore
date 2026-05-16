@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.env
+.env.*
+!.env.example
+*.egg-info/
+dist/
+build/
+.DS_Store
+*.log
+/tmp/
+data/leads.json
+data/leads.json.bak
