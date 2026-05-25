@@ -62,7 +62,12 @@ def _build_suffix(
 
 @router.post("", response_model=ChatResponse)
 async def chat(req: ChatRequest) -> ChatResponse:
-    system_prompt = build_system_prompt(req.gender, req.seat_position)
+    system_prompt = build_system_prompt(
+        req.gender,
+        req.seat_position,
+        is_first_turn=len(req.history) == 0,
+        user_message=req.message,
+    )
     extracted = _try_capture_lead(req)
     model_id = resolve_model(req.model, get_settings().siliconflow_model)
 
@@ -89,7 +94,12 @@ async def chat(req: ChatRequest) -> ChatResponse:
 @router.post("/stream")
 async def chat_stream(req: ChatRequest):
     """SSE 流式对话：前端逐字展示模型输出。"""
-    system_prompt = build_system_prompt(req.gender, req.seat_position)
+    system_prompt = build_system_prompt(
+        req.gender,
+        req.seat_position,
+        is_first_turn=len(req.history) == 0,
+        user_message=req.message,
+    )
     extracted = _try_capture_lead(req)
     model_id = resolve_model(req.model, get_settings().siliconflow_model)
 

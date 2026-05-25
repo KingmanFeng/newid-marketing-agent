@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     siliconflow_model: str = "deepseek-ai/DeepSeek-V3"
     siliconflow_temperature: float = 0.75
     siliconflow_max_tokens: int = 2048
+    siliconflow_asr_model: str = "FunAudioLLM/SenseVoiceSmall"
 
     knowledge_path: str = str(ROOT_DIR / "data" / "knowledge.md")
     leads_path: str = str(ROOT_DIR / "data" / "leads.json")

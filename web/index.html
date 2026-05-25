@@ -139,6 +139,23 @@
       background: var(--surface); color: var(--text); font-family: inherit; font-size: 0.92rem;
     }
     textarea:focus { outline: none; border-color: var(--accent2); }
+    .mic-btn {
+      width: 48px; height: 48px; flex-shrink: 0; border: 1px solid var(--border);
+      border-radius: 12px; cursor: pointer; background: rgba(255,255,255,0.06);
+      color: var(--muted); font-size: 1.15rem; transition: all 0.2s;
+    }
+    .mic-btn:hover:not(:disabled) { border-color: var(--accent2); color: #fff; background: rgba(6,182,212,0.2); }
+    .mic-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .mic-btn.listening {
+      border-color: #ef4444; color: #fff;
+      background: rgba(239, 68, 68, 0.25);
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25);
+      animation: micPulse 1.2s ease-in-out infinite;
+    }
+    @keyframes micPulse {
+      0%, 100% { box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.2); }
+      50% { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0.08); }
+    }
     .send-btn {
       width: 48px; height: 48px; border: none; border-radius: 12px; cursor: pointer;
       background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; font-size: 1.1rem;
@@ -262,8 +279,9 @@
         <p class="status" id="status"></p>
         <div class="input-area">
           <div class="input-row">
-            <textarea id="input" rows="1" placeholder="问问座舱亮点、智驾、娱乐…"></textarea>
-            <button class="send-btn" id="send" title="发送">➤</button>
+            <textarea id="input" rows="1" placeholder="打字或点 🎤 说话，实时转写，静音 3 秒自动结束"></textarea>
+            <button type="button" class="mic-btn" id="mic-btn" title="语音输入（录音后由服务端识别）">🎤</button>
+            <button type="button" class="send-btn" id="send" title="发送">➤</button>
           </div>
         </div>
       </section>
@@ -305,6 +323,24 @@
     let currentSpeakBtn = null;
     const TTS_ENABLED_KEY = 'newid_tts_enabled';
     const TTS_VOICE_KEY = 'newid_tts_voice';
+    let voiceListening = false;
+    let voiceBaseText = '';
+    let liveTranscript = '';
+    let mediaRecorder = null;
+    let recordStream = null;
+    let audioChunks = [];
+    let recordMimeType = 'audio/webm';
+    const MAX_RECORD_MS = 60000;
+    const SILENCE_STOP_MS = 3000;
+    const ASR_SLICE_MS = 1200;
+    const SILENCE_LEVEL = 10;
+    let recordTimer = null;
+    let vadTimer = null;
+    let audioContext = null;
+    let lastSoundAt = 0;
+    let hadSpeech = false;
+    let asrBusy = false;
+    let asrPending = false;
 
     const FOCUS_HINTS = {
       driver: '主驾模式：人机共驾、驻行泊一镜到底、端侧大模型、AI用车助手',
@@ -537,6 +573,258 @@
       });
     }
 
+    function setVoiceStatus(text, isError) {
+      $('status').textContent = text || '';
+      $('status').className = isError ? 'status error' : 'status';
+    }
+
+    function releaseRecordStream() {
+      if (recordStream) {
+        recordStream.getTracks().forEach(t => t.stop());
+        recordStream = null;
+      }
+    }
+
+    function clearRecordTimer() {
+      if (recordTimer) {
+        clearTimeout(recordTimer);
+        recordTimer = null;
+      }
+    }
+
+    function stopVadMonitor() {
+      if (vadTimer) {
+        clearInterval(vadTimer);
+        vadTimer = null;
+      }
+      if (audioContext) {
+        audioContext.close().catch(() => {});
+        audioContext = null;
+      }
+    }
+
+    function stopVoiceInput() {
+      clearRecordTimer();
+      stopVadMonitor();
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        try {
+          mediaRecorder.stop();
+        } catch (_) {}
+      } else {
+        voiceListening = false;
+        releaseRecordStream();
+        updateMicButton();
+      }
+    }
+
+    function updateMicButton() {
+      const mic = $('mic-btn');
+      if (!mic) return;
+      const supported = !!(navigator.mediaDevices && window.MediaRecorder);
+      mic.classList.toggle('listening', voiceListening);
+      mic.textContent = voiceListening ? '⏹' : '🎤';
+      mic.title = voiceListening
+        ? '点击立即停止，或静音 3 秒自动结束'
+        : (supported ? '语音输入（实时转写，静音 3 秒结束）' : '当前浏览器不支持录音');
+      mic.disabled = !supported || loading;
+    }
+
+    function resizeInput() {
+      const input = $('input');
+      input.style.height = 'auto';
+      input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    }
+
+    function updateInputWithTranscript() {
+      $('input').value = voiceBaseText + liveTranscript;
+      resizeInput();
+    }
+
+    function pickRecordMimeType() {
+      const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/wav'];
+      for (const t of types) {
+        if (MediaRecorder.isTypeSupported(t)) return t;
+      }
+      return '';
+    }
+
+    function getAudioLevel(analyser) {
+      const data = new Uint8Array(analyser.fftSize);
+      analyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) {
+        const v = data[i] - 128;
+        sum += v * v;
+      }
+      return Math.sqrt(sum / data.length);
+    }
+
+    function startVadMonitor(stream) {
+      audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioContext.createMediaStreamSource(stream);
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = 2048;
+      source.connect(analyser);
+      lastSoundAt = Date.now();
+      hadSpeech = false;
+
+      vadTimer = setInterval(() => {
+        if (!voiceListening) return;
+        const level = getAudioLevel(analyser);
+        const now = Date.now();
+        if (level >= SILENCE_LEVEL) {
+          hadSpeech = true;
+          lastSoundAt = now;
+        } else if (hadSpeech && now - lastSoundAt >= SILENCE_STOP_MS) {
+          setVoiceStatus('静音 3 秒，正在完成识别…');
+          stopVoiceInput();
+        }
+      }, 120);
+    }
+
+    async function transcribeBlob(blob, { silent } = {}) {
+      const ext = recordMimeType.includes('wav') ? 'wav'
+        : recordMimeType.includes('mp4') ? 'm4a' : 'webm';
+      const form = new FormData();
+      form.append('file', blob, `recording.${ext}`);
+      const res = await fetch(API + '/api/v1/asr/transcribe', { method: 'POST', body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || '语音识别失败');
+      }
+      return (data.text || '').trim();
+    }
+
+    async function refreshLiveTranscript() {
+      if (!voiceListening || !audioChunks.length) return;
+      const blob = new Blob(audioChunks, { type: recordMimeType });
+      if (blob.size < 1200) return;
+
+      asrBusy = true;
+      try {
+        const text = await transcribeBlob(blob, { silent: true });
+        if (text) {
+          liveTranscript = text;
+          updateInputWithTranscript();
+        }
+        if (voiceListening) {
+          setVoiceStatus(hadSpeech ? '正在聆听… 实时转写中' : '请说话… 静音 3 秒将结束');
+        }
+      } catch (e) {
+        console.warn('实时识别', e);
+      } finally {
+        asrBusy = false;
+        if (asrPending && voiceListening) {
+          asrPending = false;
+          refreshLiveTranscript();
+        }
+      }
+    }
+
+    function scheduleLiveTranscript() {
+      if (asrBusy) {
+        asrPending = true;
+        return;
+      }
+      refreshLiveTranscript();
+    }
+
+    async function startVoiceRecording() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setVoiceStatus('当前浏览器不支持麦克风录音', true);
+        return;
+      }
+      stopTts();
+      voiceBaseText = $('input').value.trim();
+      if (voiceBaseText && !voiceBaseText.endsWith(' ')) voiceBaseText += ' ';
+      liveTranscript = '';
+      updateInputWithTranscript();
+
+      recordMimeType = pickRecordMimeType();
+      if (!recordMimeType) {
+        setVoiceStatus('当前浏览器不支持音频录制', true);
+        return;
+      }
+
+      try {
+        recordStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+        });
+      } catch (e) {
+        setVoiceStatus('请允许使用麦克风权限', true);
+        return;
+      }
+
+      audioChunks = [];
+      mediaRecorder = new MediaRecorder(recordStream, { mimeType: recordMimeType });
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          audioChunks.push(e.data);
+          scheduleLiveTranscript();
+        }
+      };
+      mediaRecorder.onstop = async () => {
+        voiceListening = false;
+        stopVadMonitor();
+        releaseRecordStream();
+        updateMicButton();
+        const blob = new Blob(audioChunks, { type: recordMimeType });
+        audioChunks = [];
+        if (!blob.size) {
+          setVoiceStatus('未录到声音，请再试一次', true);
+          return;
+        }
+        try {
+          setVoiceStatus('正在识别…');
+          const text = await transcribeBlob(blob);
+          if (text) {
+            liveTranscript = text;
+            updateInputWithTranscript();
+            setVoiceStatus('识别完成，可编辑后发送');
+          } else if (!liveTranscript) {
+            setVoiceStatus('未识别到有效内容，请再试一次', true);
+          } else {
+            setVoiceStatus('识别完成，可编辑后发送');
+          }
+        } catch (e) {
+          setVoiceStatus('⚠ ' + e.message, true);
+        }
+      };
+      mediaRecorder.onerror = () => {
+        voiceListening = false;
+        stopVadMonitor();
+        releaseRecordStream();
+        updateMicButton();
+        setVoiceStatus('录音失败，请重试', true);
+      };
+
+      startVadMonitor(recordStream);
+      mediaRecorder.start(ASR_SLICE_MS);
+      voiceListening = true;
+      updateMicButton();
+      setVoiceStatus('请说话… 实时转写，静音 3 秒自动结束');
+      recordTimer = setTimeout(() => {
+        if (voiceListening) {
+          setVoiceStatus('已达最长 60 秒，正在完成识别…');
+          stopVoiceInput();
+        }
+      }, MAX_RECORD_MS);
+    }
+
+    function initVoiceInput() {
+      const mic = $('mic-btn');
+      if (!mic) return;
+      updateMicButton();
+      mic.addEventListener('click', () => {
+        if (loading) return;
+        if (voiceListening) {
+          stopVoiceInput();
+          return;
+        }
+        startVoiceRecording();
+      });
+    }
+
     function appendMessage(role, content) {
       $('welcome')?.remove();
       const div = document.createElement('div');
@@ -634,9 +922,13 @@
     async function sendMessage() {
       const text = $('input').value.trim();
       if (!text || loading) return;
+      stopVoiceInput();
       stopTts();
+      voiceBaseText = '';
+      liveTranscript = '';
       loading = true;
       $('send').disabled = true;
+      updateMicButton();
       $('status').textContent = '小智正在思考…';
       $('status').className = 'status';
 
@@ -695,6 +987,7 @@
 
       loading = false;
       $('send').disabled = false;
+      updateMicButton();
     }
 
     $('send').addEventListener('click', sendMessage);
@@ -952,6 +1245,7 @@
     loadModels();
     loadTtsVoices();
     initTtsSettings();
+    initVoiceInput();
     setupLeadFormAutoSync();
     fetchLeadsTotal().then(updateLeadsBadge);
     if (window.speechSynthesis) {

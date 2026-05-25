@@ -11,13 +11,13 @@
 - **语音播报**：基于开源 [edge-tts](https://github.com/rany2/edge-tts) 中文神经语音，回复完成后自动朗读，可切换音色
 - 留资管理：全部记录 / 姓名 / 手机号 / 性别分栏查看，一键导出 CSV
 
-## 公网部署
-
-详见 [DEPLOY.md](./DEPLOY.md)。最快方式（本机隧道演示）：
+## 公网快速体验（推荐 ngrok）
 
 ```bash
-./scripts/tunnel.sh
+./scripts/ngrok.sh
 ```
+
+详见 [NGROK.md](./NGROK.md)。其他方式见 [DEPLOY.md](./DEPLOY.md)。
 
 ## 快速启动
 
