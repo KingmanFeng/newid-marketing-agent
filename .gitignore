@@ -1,5 +1,7 @@
 bin/ngrok
 bin/cloudflared
+bin/gh
+.gh/
 .venv/
 __pycache__/
 *.py[cod]
