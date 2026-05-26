@@ -321,6 +321,7 @@
     let adminPollTimer = null;
     let ttsAudioUrl = null;
     let currentSpeakBtn = null;
+    let ttsGeneration = 0;
     const TTS_ENABLED_KEY = 'newid_tts_enabled';
     const TTS_VOICE_KEY = 'newid_tts_voice';
     let voiceListening = false;
@@ -456,27 +457,60 @@
     }
 
     function getSelectedVoice() {
-      return $('voice-select')?.value || 'zh-CN-XiaoxiaoNeural';
+      const sel = $('voice-select');
+      const saved = localStorage.getItem(TTS_VOICE_KEY);
+      const id = sel?.value || saved || 'zh-CN-XiaoxiaoNeural';
+      if (sel && sel.value !== id) sel.value = id;
+      return id;
+    }
+
+    function voiceDisplayName(voiceId) {
+      const sel = $('voice-select');
+      if (!sel) return voiceId;
+      const opt = sel.querySelector(`option[value="${voiceId}"]`);
+      return opt ? opt.textContent.trim() : voiceId;
     }
 
     function stopTts() {
+      ttsGeneration += 1;
       const audio = $('tts-audio');
       if (audio) {
+        audio.onended = null;
+        audio.onerror = null;
         audio.pause();
         audio.removeAttribute('src');
+        audio.load();
       }
       if (ttsAudioUrl) {
         URL.revokeObjectURL(ttsAudioUrl);
         ttsAudioUrl = null;
-      }
-      if (window.speechSynthesis) {
-        window.speechSynthesis.cancel();
       }
       if (currentSpeakBtn) {
         currentSpeakBtn.classList.remove('speaking');
         currentSpeakBtn.textContent = '🔊 朗读';
         currentSpeakBtn = null;
       }
+    }
+
+    async function fetchTtsBlob(text, voiceId) {
+      const res = await fetch(API + '/api/v1/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, voice: voiceId }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || '语音合成失败');
+      }
+      const usedVoice = res.headers.get('X-Voice-Id');
+      if (usedVoice && usedVoice !== voiceId) {
+        console.warn('TTS 音色不一致', { requested: voiceId, used: usedVoice });
+      }
+      const blob = await res.blob();
+      if (!blob.size || blob.size < 128) {
+        throw new Error('语音数据无效');
+      }
+      return { blob, usedVoice: usedVoice || voiceId };
     }
 
     function attachSpeakButton(msgRoot, text) {
@@ -491,58 +525,62 @@
       btn.textContent = '🔊 朗读';
       btn.addEventListener('click', () => {
         if (btn.classList.contains('speaking')) stopTts();
-        else speakText(text, btn);
+        else speakText(text, btn, getSelectedVoice());
       });
       actions.appendChild(btn);
       body.appendChild(actions);
     }
 
-    async function speakText(text, btn) {
+    async function speakText(text, btn, voiceId) {
       if (!text?.trim()) return;
+      const voice = voiceId || getSelectedVoice();
       stopTts();
+      const myGen = ttsGeneration;
       if (btn) {
         currentSpeakBtn = btn;
         btn.classList.add('speaking');
         btn.textContent = '⏹ 停止';
       }
+      setVoiceStatus(`正在用「${voiceDisplayName(voice)}」合成语音…`, false);
 
       try {
-        const res = await fetch(API + '/api/v1/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, voice: getSelectedVoice() }),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || '语音合成失败');
+        let blob;
+        let lastErr;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (myGen !== ttsGeneration) return;
+          try {
+            const result = await fetchTtsBlob(text, voice);
+            blob = result.blob;
+            break;
+          } catch (e) {
+            lastErr = e;
+            if (attempt < 2) await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+          }
         }
-        const blob = await res.blob();
+        if (!blob) throw lastErr || new Error('语音合成失败');
+        if (myGen !== ttsGeneration) return;
+
         ttsAudioUrl = URL.createObjectURL(blob);
         const audio = $('tts-audio');
         audio.src = ttsAudioUrl;
-        audio.onended = () => stopTts();
-        audio.onerror = () => speakWithBrowser(text, btn);
+        audio.onended = () => {
+          if (myGen === ttsGeneration) stopTts();
+        };
+        audio.onerror = () => {
+          if (myGen !== ttsGeneration) return;
+          stopTts();
+          setVoiceStatus('语音播放失败，请点朗读重试', true);
+        };
         await audio.play();
+        if (myGen === ttsGeneration) {
+          setVoiceStatus(`播报中：${voiceDisplayName(voice)}`, false);
+        }
       } catch (e) {
-        console.warn('Edge-TTS 不可用，使用浏览器语音:', e.message);
-        speakWithBrowser(text, btn);
-      }
-    }
-
-    function speakWithBrowser(text, btn) {
-      if (!window.speechSynthesis) {
+        if (myGen !== ttsGeneration) return;
         stopTts();
-        return;
+        console.warn('TTS failed', voice, e);
+        setVoiceStatus(`语音合成失败（${voiceDisplayName(voice)}），请稍后点朗读重试`, true);
       }
-      const u = new SpeechSynthesisUtterance(text.slice(0, 500));
-      u.lang = 'zh-CN';
-      u.rate = 1;
-      u.onend = () => stopTts();
-      u.onerror = () => stopTts();
-      const voices = window.speechSynthesis.getVoices();
-      const zh = voices.find(v => v.lang && v.lang.startsWith('zh'));
-      if (zh) u.voice = zh;
-      window.speechSynthesis.speak(u);
     }
 
     async function loadTtsVoices() {
@@ -555,8 +593,20 @@
           `<option value="${v.id}">${v.name}（${v.gender}）${v.tag ? ' · ' + v.tag : ''}</option>`
         ).join('');
         const saved = localStorage.getItem(TTS_VOICE_KEY);
-        if (saved && voices.some(v => v.id === saved)) sel.value = saved;
-        sel.addEventListener('change', () => localStorage.setItem(TTS_VOICE_KEY, sel.value));
+        if (saved && voices.some(v => v.id === saved)) {
+          sel.value = saved;
+        } else if (!sel.value && voices[0]) {
+          sel.value = voices[0].id;
+        }
+        localStorage.setItem(TTS_VOICE_KEY, sel.value);
+        if (!sel.dataset.bound) {
+          sel.dataset.bound = '1';
+          sel.addEventListener('change', () => {
+            localStorage.setItem(TTS_VOICE_KEY, sel.value);
+            stopTts();
+            setVoiceStatus(`播报音色：${sel.options[sel.selectedIndex].text}`, false);
+          });
+        }
       } catch (e) {
         console.warn('加载音色失败', e);
       }
@@ -975,7 +1025,7 @@
         attachSpeakButton(root, reply);
         if (isTtsEnabled() && reply) {
           const speakBtn = root.querySelector('.speak-btn');
-          await speakText(reply, speakBtn);
+          await speakText(reply, speakBtn, getSelectedVoice());
         }
       } catch (e) {
         root.remove();
@@ -1248,9 +1298,6 @@
     initVoiceInput();
     setupLeadFormAutoSync();
     fetchLeadsTotal().then(updateLeadsBadge);
-    if (window.speechSynthesis) {
-      window.speechSynthesis.onvoiceschanged = () => {};
-    }
   </script>
 </body>
 </html>

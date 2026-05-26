@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     knowledge_path: str = str(ROOT_DIR / "data" / "knowledge.md")
     leads_path: str = str(ROOT_DIR / "data" / "leads.json")
+    memory_path: str = str(ROOT_DIR / "data" / "session_memories.json")
 
 
 @lru_cache

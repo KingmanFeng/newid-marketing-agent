@@ -17,14 +17,12 @@ VOICE_UTTERANCES: dict[str, str] = {
 
 def format_voice_experience_guide() -> str:
     lines = [
-        f"车内语音唤醒词：**{WAKE_WORD}**",
-        "当回复中**重点介绍**以下任一声可体验功能时，须在该功能说明后**另起一句**引导体验，格式：",
-        f"「您可以通过喊：{WAKE_WORD}，……，进行体验。」（口令须与下表一致或按场景合理替换目的地/内容，勿编造知识库未支持的能力。）",
+        f"唤醒词：**{WAKE_WORD}**",
+        "介绍到下面功能时，可顺带教客户喊一句（别写成操作手册）：",
         "",
-        "| 功能名 | 示范口令（喊出完整句子） |",
-        "| --- | --- |",
     ]
     for name, utterance in VOICE_UTTERANCES.items():
         full = f"{WAKE_WORD}，{utterance}"
-        lines.append(f"| {name} | {full} |")
+        lines.append(f"- {name}：例「{full}」")
+    lines.append("口令可与场景微调（如换目的地），勿编造知识库没有的能力。")
     return "\n".join(lines)
