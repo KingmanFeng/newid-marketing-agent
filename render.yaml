@@ -17,3 +17,10 @@ services:
         value: https://api.siliconflow.cn/v1
       - key: SILICONFLOW_MODEL
         value: deepseek-ai/DeepSeek-V3
+      - key: SILICONFLOW_TEMPERATURE
+        value: "0.75"
+      - key: SILICONFLOW_MAX_TOKENS
+        value: "2048"
+      - key: SILICONFLOW_ASR_MODEL
+        value: FunAudioLLM/SenseVoiceSmall
+# 持久化留资/会话记忆需 Starter 及以上，在控制台添加 Disk 挂载 /app/data

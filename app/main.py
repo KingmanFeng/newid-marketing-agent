@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -41,6 +42,25 @@ if WEB_DIR.exists():
 
 @app.get("/")
 async def index():
+    h5_path = WEB_DIR / "h5.html"
+    if h5_path.exists():
+        return FileResponse(h5_path)
+    index_path = WEB_DIR / "index.html"
+    if index_path.exists():
+        return FileResponse(index_path)
+    return HTMLResponse("<h1>web/h5.html 未找到</h1>")
+
+
+@app.get("/h5")
+async def h5_page():
+    h5_path = WEB_DIR / "h5.html"
+    if h5_path.exists():
+        return FileResponse(h5_path)
+    return HTMLResponse("<h1>web/h5.html 未找到</h1>")
+
+
+@app.get("/classic")
+async def classic_page():
     index_path = WEB_DIR / "index.html"
     if index_path.exists():
         return FileResponse(index_path)
@@ -49,13 +69,26 @@ async def index():
 
 @app.get("/healthz")
 async def healthz():
+    from pathlib import Path
+
+    from app.config.models import get_model_ids
+    from app.services.knowledge import load_knowledge_text
+
     key = settings.siliconflow_api_key or ""
     has_key = bool(key) and key != "your_siliconflow_api_key"
-    from app.config.models import get_model_ids
+    kb = load_knowledge_text()
+    data_dir = Path(settings.knowledge_path).parent
+    memory_path = Path(settings.memory_path)
 
     return {
         "status": "ok",
         "default_model": settings.siliconflow_model,
+        "temperature": settings.siliconflow_temperature,
+        "max_tokens": settings.siliconflow_max_tokens,
         "available_models": len(get_model_ids()),
         "api_configured": has_key,
+        "knowledge_loaded": len(kb) > 500,
+        "knowledge_chars": len(kb),
+        "data_dir_writable": data_dir.exists() and os.access(data_dir, os.W_OK),
+        "memory_path": str(memory_path),
     }

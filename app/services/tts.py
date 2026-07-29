@@ -48,7 +48,7 @@ async def synthesize_speech(
     text: str,
     voice: Optional[str] = None,
     *,
-    retries: int = 3,
+    retries: int = 2,
 ) -> tuple[bytes, str]:
     """使用 edge-tts 合成 MP3，返回 (音频字节, 实际使用的音色 ID)。"""
     import edge_tts
@@ -58,9 +58,10 @@ async def synthesize_speech(
         raise ValueError("无可播报内容")
 
     voice_id = resolve_voice(voice)
+    retry_n = 1 if len(speech) < 80 else 2
     last_error: Optional[Exception] = None
 
-    for attempt in range(retries):
+    for attempt in range(retry_n):
         try:
             communicate = edge_tts.Communicate(speech, voice_id)
             buffer = io.BytesIO()
@@ -76,11 +77,11 @@ async def synthesize_speech(
             logger.warning(
                 "TTS 尝试 %s/%s 失败 voice=%s: %s",
                 attempt + 1,
-                retries,
+                retry_n,
                 voice_id,
                 e,
             )
-            if attempt + 1 < retries:
+            if attempt + 1 < retry_n:
                 await asyncio.sleep(0.4 * (attempt + 1))
 
     assert last_error is not None

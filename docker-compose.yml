@@ -2,12 +2,13 @@ services:
   marketing-agent:
     build: .
     ports:
-      - "8080:8080"
+      - "${HOST_PORT:-8111}:8080"
     env_file:
       - .env
     environment:
       HOST: 0.0.0.0
       PORT: 8080
     volumes:
-      - ./data/leads.json:/app/data/leads.json
+      # 留资、会话记忆、知识库更新均持久化到宿主机 ./data
+      - ./data:/app/data
     restart: unless-stopped

@@ -22,6 +22,10 @@ class TTSRequest(BaseModel):
     )
 
 
+class TTSWarmupRequest(BaseModel):
+    voice: str = Field(..., min_length=3, max_length=64)
+
+
 @router.get("/voices", response_model=List[VoiceOption])
 def list_voices() -> List[VoiceOption]:
     return TTS_VOICES
@@ -45,3 +49,13 @@ async def text_to_speech(req: TTSRequest):
             "X-Voice-Id": voice_id,
         },
     )
+
+
+@router.post("/warmup")
+async def tts_warmup(req: TTSWarmupRequest):
+    """页面加载时预热 Edge-TTS 连接，缩短首句合成延迟。"""
+    try:
+        await synthesize_speech("您好", req.voice, retries=1)
+    except Exception as e:
+        logger.debug("TTS warmup skipped: %s", e)
+    return {"ok": True, "voice": req.voice}

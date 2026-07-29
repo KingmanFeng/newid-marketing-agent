@@ -322,6 +322,7 @@
     let ttsAudioUrl = null;
     let currentSpeakBtn = null;
     let ttsGeneration = 0;
+    let activeStreamTtsQueue = null;
     const TTS_ENABLED_KEY = 'newid_tts_enabled';
     const TTS_VOICE_KEY = 'newid_tts_voice';
     let voiceListening = false;
@@ -456,6 +457,143 @@
       return el ? el.checked : false;
     }
 
+    /** LLM 流式输出时逐句合成、无缝连播 */
+    class StreamTtsQueue {
+      constructor(voice, gen, btn) {
+        this.voice = voice;
+        this.gen = gen;
+        this.btn = btn;
+        this.processedLen = 0;
+        this.pendingShort = '';
+        this.segments = [];
+        this.draining = false;
+        this.active = true;
+        this.started = false;
+      }
+
+      feed(fullText) {
+        if (!this.active || this.gen !== ttsGeneration) return;
+        const pending = fullText.slice(this.processedLen);
+        if (!pending) return;
+        const re = /([\s\S]*?[。！？!?])/g;
+        let match;
+        let consumed = 0;
+        while ((match = re.exec(pending)) !== null) {
+          const sent = match[1].trim();
+          if (sent.length >= 3) {
+            this._pushSegment(sent);
+            consumed = match.index + match[0].length;
+          }
+        }
+        if (consumed > 0) this.processedLen += consumed;
+      }
+
+      flush(fullText) {
+        if (!this.active) return;
+        let tail = this.pendingShort + fullText.slice(this.processedLen).trim();
+        this.pendingShort = '';
+        if (tail.length >= 2) this._pushSegment(tail, true);
+        this.processedLen = fullText.length;
+      }
+
+      _pushSegment(text, force) {
+        let seg = (this.pendingShort + text).trim();
+        this.pendingShort = '';
+        if (!force && seg.length < 14 && !/[。！？!?]$/.test(seg)) {
+          this.pendingShort = seg;
+          return;
+        }
+        if (seg.length < 2) return;
+        this.segments.push({ text: seg, promise: fetchTtsBlob(seg, this.voice) });
+        if (!this.started) {
+          this.started = true;
+          setVoiceStatus(`播报中：${voiceDisplayName(this.voice)}`, false);
+        }
+        this._drain();
+      }
+
+      async _drain() {
+        if (this.draining || !this.active || this.gen !== ttsGeneration) return;
+        this.draining = true;
+        if (this.btn && !currentSpeakBtn) {
+          currentSpeakBtn = this.btn;
+          this.btn.classList.add('speaking');
+          this.btn.textContent = '⏹ 停止';
+        }
+        while (this.segments.length && this.active && this.gen === ttsGeneration) {
+          const item = this.segments.shift();
+          try {
+            const { blob } = await item.promise;
+            if (!this.active || this.gen !== ttsGeneration) break;
+            await playTtsBlob(blob, this.gen);
+          } catch (e) {
+            console.warn('TTS 片段失败', e);
+          }
+        }
+        this.draining = false;
+        if (this.segments.length && this.active) this._drain();
+        else if (this.active && this.gen === ttsGeneration && !this.segments.length && this.started) {
+          if (activeStreamTtsQueue === this) activeStreamTtsQueue = null;
+          if (currentSpeakBtn) {
+            currentSpeakBtn.classList.remove('speaking');
+            currentSpeakBtn.textContent = '🔊 朗读';
+            currentSpeakBtn = null;
+          }
+          setVoiceStatus('', false);
+        }
+      }
+
+      stop() {
+        this.active = false;
+        this.segments = [];
+        this.pendingShort = '';
+      }
+    }
+
+    function splitSpeakUnits(text) {
+      const units = [];
+      let pos = 0;
+      const re = /[\s\S]*?[。！？!?]/g;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        const s = m[0].trim();
+        if (s.length >= 2) units.push(s);
+        pos = m.index + m[0].length;
+      }
+      const rest = text.slice(pos).trim();
+      if (rest.length >= 2) units.push(rest);
+      return units.length ? units : (text.trim() ? [text.trim()] : []);
+    }
+
+    async function warmupTts(voice) {
+      try {
+        await fetch(API + '/api/v1/tts/warmup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ voice: voice || getSelectedVoice() }),
+        });
+      } catch (_) { /* ignore */ }
+    }
+
+    function playTtsBlob(blob, myGen) {
+      return new Promise((resolve, reject) => {
+        if (myGen !== ttsGeneration) {
+          resolve(false);
+          return;
+        }
+        if (ttsAudioUrl) {
+          URL.revokeObjectURL(ttsAudioUrl);
+          ttsAudioUrl = null;
+        }
+        ttsAudioUrl = URL.createObjectURL(blob);
+        const audio = $('tts-audio');
+        audio.src = ttsAudioUrl;
+        audio.onended = () => resolve(true);
+        audio.onerror = () => reject(new Error('播放失败'));
+        audio.play().catch(reject);
+      });
+    }
+
     function getSelectedVoice() {
       const sel = $('voice-select');
       const saved = localStorage.getItem(TTS_VOICE_KEY);
@@ -472,6 +610,10 @@
     }
 
     function stopTts() {
+      if (activeStreamTtsQueue) {
+        activeStreamTtsQueue.stop();
+        activeStreamTtsQueue = null;
+      }
       ttsGeneration += 1;
       const audio = $('tts-audio');
       if (audio) {
@@ -514,7 +656,7 @@
     }
 
     function attachSpeakButton(msgRoot, text) {
-      if (!text || !msgRoot || msgRoot.classList.contains('user')) return;
+      if (!msgRoot || msgRoot.classList.contains('user')) return;
       const body = msgRoot.children[1];
       if (!body || body.querySelector('.speak-btn')) return;
       const actions = document.createElement('div');
@@ -524,62 +666,24 @@
       btn.className = 'speak-btn';
       btn.textContent = '🔊 朗读';
       btn.addEventListener('click', () => {
+        const t = text || body.querySelector('.bubble')?.textContent || '';
         if (btn.classList.contains('speaking')) stopTts();
-        else speakText(text, btn, getSelectedVoice());
+        else speakText(t, btn, getSelectedVoice());
       });
       actions.appendChild(btn);
       body.appendChild(actions);
+      return btn;
     }
 
     async function speakText(text, btn, voiceId) {
       if (!text?.trim()) return;
-      const voice = voiceId || getSelectedVoice();
       stopTts();
-      const myGen = ttsGeneration;
-      if (btn) {
-        currentSpeakBtn = btn;
-        btn.classList.add('speaking');
-        btn.textContent = '⏹ 停止';
-      }
-      setVoiceStatus(`正在用「${voiceDisplayName(voice)}」合成语音…`, false);
-
-      try {
-        let blob;
-        let lastErr;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          if (myGen !== ttsGeneration) return;
-          try {
-            const result = await fetchTtsBlob(text, voice);
-            blob = result.blob;
-            break;
-          } catch (e) {
-            lastErr = e;
-            if (attempt < 2) await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
-          }
-        }
-        if (!blob) throw lastErr || new Error('语音合成失败');
-        if (myGen !== ttsGeneration) return;
-
-        ttsAudioUrl = URL.createObjectURL(blob);
-        const audio = $('tts-audio');
-        audio.src = ttsAudioUrl;
-        audio.onended = () => {
-          if (myGen === ttsGeneration) stopTts();
-        };
-        audio.onerror = () => {
-          if (myGen !== ttsGeneration) return;
-          stopTts();
-          setVoiceStatus('语音播放失败，请点朗读重试', true);
-        };
-        await audio.play();
-        if (myGen === ttsGeneration) {
-          setVoiceStatus(`播报中：${voiceDisplayName(voice)}`, false);
-        }
-      } catch (e) {
-        if (myGen !== ttsGeneration) return;
-        stopTts();
-        console.warn('TTS failed', voice, e);
-        setVoiceStatus(`语音合成失败（${voiceDisplayName(voice)}），请稍后点朗读重试`, true);
+      const voice = voiceId || getSelectedVoice();
+      const gen = ttsGeneration;
+      const queue = new StreamTtsQueue(voice, gen, btn);
+      activeStreamTtsQueue = queue;
+      for (const seg of splitSpeakUnits(text)) {
+        queue._pushSegment(seg, true);
       }
     }
 
@@ -604,9 +708,11 @@
           sel.addEventListener('change', () => {
             localStorage.setItem(TTS_VOICE_KEY, sel.value);
             stopTts();
+            warmupTts(sel.value);
             setVoiceStatus(`播报音色：${sel.options[sel.selectedIndex].text}`, false);
           });
         }
+        warmupTts(sel.value);
       } catch (e) {
         console.warn('加载音色失败', e);
       }
@@ -915,7 +1021,7 @@
       scrollToBottom();
     }
 
-    async function consumeChatStream(response, bubble, root) {
+    async function consumeChatStream(response, bubble, root, streamTtsQueue) {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -943,6 +1049,7 @@
           if (event === 'token' && data.content) {
             full += data.content;
             setBubbleText(bubble, full);
+            streamTtsQueue?.feed(full);
           } else if (event === 'meta' && data.extracted_lead) {
             await onChatLeadDetected(data.extracted_lead);
           } else if (event === 'done') {
@@ -951,12 +1058,14 @@
               full = data.reply;
               setBubbleText(bubble, full);
             }
+            streamTtsQueue?.flush(full);
           } else if (event === 'error') {
             throw new Error(data.detail || '流式请求失败');
           }
         }
       }
       root.classList.remove('streaming');
+      streamTtsQueue?.flush(full);
       return { full, donePayload };
     }
 
@@ -989,6 +1098,13 @@
       await tryCaptureLeadFromChat(text);
 
       const { root, bubble } = createStreamingBotMessage();
+      let streamTtsQueue = null;
+      if (isTtsEnabled()) {
+        attachSpeakButton(root, '');
+        const speakBtn = root.querySelector('.speak-btn');
+        streamTtsQueue = new StreamTtsQueue(getSelectedVoice(), ttsGeneration, speakBtn);
+        activeStreamTtsQueue = streamTtsQueue;
+      }
       const payload = {
         message: text,
         session_id: sessionId,
@@ -1009,7 +1125,7 @@
           throw new Error(err.detail || '请求失败');
         }
 
-        const { full, donePayload } = await consumeChatStream(res, bubble, root);
+        const { full, donePayload } = await consumeChatStream(res, bubble, root, streamTtsQueue);
         const reply = full || donePayload?.reply || '';
         history.push({ role: 'assistant', content: reply });
 
@@ -1018,14 +1134,12 @@
         }
         if (donePayload?.extracted_lead) {
           await onChatLeadDetected(donePayload.extracted_lead);
-        } else if (!lastSyncedLeadKey) {
+        } else if (!lastSyncedLeadKey && !activeStreamTtsQueue?.started) {
           $('status').textContent = '';
         }
 
-        attachSpeakButton(root, reply);
-        if (isTtsEnabled() && reply) {
-          const speakBtn = root.querySelector('.speak-btn');
-          await speakText(reply, speakBtn, getSelectedVoice());
+        if (!root.querySelector('.speak-btn')) {
+          attachSpeakButton(root, reply);
         }
       } catch (e) {
         root.remove();

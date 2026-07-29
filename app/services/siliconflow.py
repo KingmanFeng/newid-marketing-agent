@@ -9,6 +9,18 @@ from app.models.schemas import ChatMessage
 
 logger = logging.getLogger(__name__)
 
+# 海外机房访问国内 API 需更长超时，避免流式回复被截断
+_LLM_TIMEOUT_SEC = 180.0
+
+
+def _openai_client(settings) -> AsyncOpenAI:
+    return AsyncOpenAI(
+        api_key=settings.siliconflow_api_key,
+        base_url=settings.siliconflow_base_url,
+        timeout=_LLM_TIMEOUT_SEC,
+        max_retries=2,
+    )
+
 
 async def chat_completion(
     system_prompt: str,
@@ -26,10 +38,7 @@ async def chat_completion(
 
     model_id = resolve_model(model, settings.siliconflow_model)
 
-    client = AsyncOpenAI(
-        api_key=settings.siliconflow_api_key,
-        base_url=settings.siliconflow_base_url,
-    )
+    client = _openai_client(settings)
 
     messages = _build_messages(system_prompt, history, user_message)
 
@@ -77,10 +86,7 @@ async def chat_completion_stream(
     from app.config.models import resolve_model
 
     model_id = resolve_model(model, settings.siliconflow_model)
-    client = AsyncOpenAI(
-        api_key=settings.siliconflow_api_key,
-        base_url=settings.siliconflow_base_url,
-    )
+    client = _openai_client(settings)
     messages = _build_messages(system_prompt, history, user_message)
 
     try:

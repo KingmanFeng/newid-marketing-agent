@@ -26,9 +26,21 @@ chmod +x scripts/tunnel.sh
 
 ---
 
-## 方式二：Docker（自有云服务器 / 轻量主机）
+## 方式二：阿里云 ECS（推荐，效果最接近本地）
 
-适用于阿里云、腾讯云、AWS 等任意 Linux 服务器。
+详见 **[DEPLOY_ALIYUN.md](./DEPLOY_ALIYUN.md)**（购买 ECS、安全组、一键 Docker 部署、域名 HTTPS）。
+
+```bash
+# 在服务器上
+git clone https://github.com/KingmanFeng/newid-marketing-agent.git /opt/newid-marketing-agent
+cd /opt/newid-marketing-agent
+cp .env.example .env && nano .env   # 填入 SILICONFLOW_API_KEY
+docker compose up -d --build
+```
+
+## 方式三：Docker（其他云服务器 / 轻量主机）
+
+适用于腾讯云、AWS 等任意 Linux 服务器。
 
 ```bash
 cd marketing_agent
@@ -49,7 +61,7 @@ docker run -d -p 8080:8080 --env-file .env newid-marketing-agent
 
 ---
 
-## 方式三：Render（免费托管，自动 HTTPS）
+## 方式四：Render（免费托管，自动 HTTPS）
 
 1. 将代码推送到 GitHub
 2. 打开 [render.com](https://render.com) → New → Blueprint
@@ -59,9 +71,29 @@ docker run -d -p 8080:8080 --env-file .env newid-marketing-agent
 
 免费套餐冷启动约 30～60 秒，适合轻量演示。
 
+### 为什么 Render 上回复不如本地？如何对齐？
+
+| 原因 | 说明 | 处理办法 |
+|------|------|----------|
+| **跨境网络** | Render 机房多在欧美，访问 `api.siliconflow.cn` 延迟高，流式易慢/截断 | 优先用 **Fly.io 香港（hkg）** 或国内云主机 Docker |
+| **请求超时** | Render 免费版 HTTP 请求约 **30 秒** 上限，长回复可能被掐断 | 升级 Starter；或对话用同一模型、缩短首轮问题测试 |
+| **冷启动** | 免费服务闲置后休眠，首条请求慢、体验差 | 访问前先打开 `/healthz` 预热；或设 `minInstances=1`（付费） |
+| **环境变量不全** | 未配 `TEMPERATURE`/`MAX_TOKENS` 会与本地 `.env` 不一致 | 与本地 `.env.example` 逐项对齐（见 `render.yaml`） |
+| **知识库未加载** | 镜像未包含 `data/knowledge.md` 时模型只能瞎编/拒答 | 部署后访问 `/healthz`，确认 `knowledge_loaded: true` |
+| **会话记忆丢失** | 免费实例磁盘不持久，重启后会话记忆/留资清空 | Starter 挂载 Disk 到 `/app/data` |
+| **语音差异** | Edge-TTS 在海外更易失败 | 与回复质量无关；国内机房部署 TTS 更稳 |
+
+**与本地效果一致的最小清单：**
+
+1. `SILICONFLOW_API_KEY`、模型、`SILICONFLOW_TEMPERATURE=0.75`、`SILICONFLOW_MAX_TOKENS=2048` 与本地相同  
+2. 打开 `https://你的域名/healthz`，确认 `api_configured`、`knowledge_loaded` 均为 true  
+3. 网页选**同一模型**（默认 DeepSeek V3）  
+4. 尽量部署在**离中国近的区域**（推荐 `fly.toml` 的 `hkg`）  
+5. 需要多轮记忆与留资长期保存 → Render Starter + Disk 或自有服务器 Docker volume  
+
 ---
 
-## 方式四：Fly.io（香港节点，延迟较低）
+## 方式五：Fly.io（香港节点，延迟较低）
 
 ```bash
 cd marketing_agent
